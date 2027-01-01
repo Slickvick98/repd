@@ -519,7 +519,7 @@ function startTimer(sec) {
 }
 function renderTimer() {
   var m = Math.floor(timer.left / 60), s = timer.left % 60;
-  $('timer').innerHTML = '<span>\u23f1 ' + m + ':' + pad(s) + '</span>' +
+  $('timer').innerHTML = '<span>\u23f1\ufe0e ' + m + ':' + pad(s) + '</span>' +
     '<button onclick="stopTimer()">\u00d7</button>';
 }
 function stopTimer() { if (timer.id) clearInterval(timer.id); timer.id = null; $('timer').classList.remove('on'); }
@@ -574,7 +574,7 @@ function topBar() {
   var sub = active ? ('Logging \u00b7 ' + esc(active.name)) : 'Train. Log. Progress.';
   return '<div class="top">' +
     '<div class="brand"><span class="logo">REPD</span><span class="sub">' + sub + '</span></div>' +
-    '<button class="iconbtn" onclick="toggleTheme()">' + (cfg.theme === 'light' ? '\u263e' : '\u2600') + '</button>' +
+    '<button class="iconbtn" onclick="toggleTheme()">' + (cfg.theme === 'light' ? '\u263e\ufe0e' : '\u2600\ufe0e') + '</button>' +
     '</div>';
 }
 
@@ -1986,9 +1986,14 @@ function pushNow() {
   if (!gitConfigured()) { toast('Configure Git first'); return; }
   setSync('busy', 'Pushing\u2026');
   ghGet(cfg.jsonPath).then(function (res) {
+    // never silently replace a longer history (e.g. right after a reinstall)
+    var remoteN = 0;
+    try { remoteN = (JSON.parse(b64decode(res.content)).workouts || []).length; } catch (e) {}
+    if (remoteN > D.workouts.length && !confirm('Git has ' + remoteN + ' workouts but this phone has ' + D.workouts.length +
+      '. Pushing will replace the Git copy. Push anyway?')) throw new Error('Push cancelled');
     return ghPut(cfg.jsonPath, JSON.stringify(D, null, 2), 'manual push ' + dayStr(todayISO()), res ? res.sha : null);
   }).then(function () { setSync('ok', 'Pushed'); toast('Pushed to Git'); })
-    .catch(function (e) { setSync('err', e.message); toast('Push failed'); });
+    .catch(function (e) { setSync('err', e.message); toast(e.message === 'Push cancelled' ? e.message : 'Push failed'); });
 }
 function exportData() {
   var blob = new Blob([JSON.stringify(D, null, 2)], { type: 'application/json' });
@@ -2005,10 +2010,10 @@ function resetData() {
 function renderTabs() {
   var tabs = [
     ['dash', '\u25c9', 'Home'],
-    ['log', '\u2b06', 'Log'],
+    ['log', '\u2b06\ufe0e', 'Log'],
     ['history', '\u2630', 'History'],
-    ['body', '\u2696', 'Body'],
-    ['settings', '\u2699', 'Settings']
+    ['body', '\u2696\ufe0e', 'Body'],
+    ['settings', '\u2699\ufe0e', 'Settings']
   ];
   var h = '';
   tabs.forEach(function (t) {
@@ -2116,14 +2121,27 @@ function initActivePersist() {
 }
 
 /* fold / unfold / rotate: layout is CSS, only the canvases need repainting */
+/* The Duo's closed screen keeps its status icons in a strip down the right edge
+   (a large right inset with none on the left). When present, the tabs move into it. */
+function detectStrip() {
+  var p = document.createElement('div');
+  p.style.cssText = 'position:fixed;visibility:hidden;padding-left:var(--safe-l);padding-right:var(--safe-r)';
+  document.body.appendChild(p);
+  var c = getComputedStyle(p), l = parseFloat(c.paddingLeft) || 0, r = parseFloat(c.paddingRight) || 0;
+  document.body.removeChild(p);
+  document.documentElement.classList.toggle('strip-r', r >= 60 && l < 20 && window.innerHeight > 500);
+}
 function initFold() {
   var t = null;
-  window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(redrawCharts, 80); });
+  detectStrip();
+  window.addEventListener('resize', function () {
+    detectStrip(); clearTimeout(t); t = setTimeout(redrawCharts, 80); });
 }
 
 /* ---------- boot ---------- */
 function boot() {
   loadCfg();
+  initFold();
   restoreActive();
   bootData().then(function () {
     render();
@@ -2133,7 +2151,6 @@ function boot() {
   });
   initActivePersist();
   initPullToRefresh();
-  initFold();
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then(function (reg) { try { reg.update(); } catch (e) {} }).catch(function () {});
     var refreshing = false;
