@@ -259,7 +259,7 @@ function applyActiveProgram() {
   if (!p) { D.program = { name: '', method: '', split: '', blocks: {} }; D.routines = []; D.activeProgramId = null; return; }
   D.activeProgramId = p.id;
   D.program = { name: p.name, method: p.method || '', split: p.split || deriveSplit(p.routines), blocks: p.blocks || {},
-    mode: p.mode || 'sequential', blueprint: p.blueprint || null };
+    mode: p.mode || 'sequential', blueprint: p.blueprint || null, durationWeeks: p.durationWeeks || 0 };
   D.routines = JSON.parse(JSON.stringify(p.routines || []));
 }
 function setActiveProgram(id) {
@@ -527,15 +527,36 @@ function stopTimer() { if (timer.id) clearInterval(timer.id); timer.id = null; $
 /* ====================================================================== */
 /* RENDERING                                                              */
 /* ====================================================================== */
+/* Two-pane helpers. Every layout (closed, open, rotated) comes from the same HTML:
+   panes stack on a narrow screen and sit side by side on a wide one, purely in CSS,
+   so folding or unfolding never re-renders and never drops what you were typing. */
+var WIDE_MQ = window.matchMedia('(min-width:600px)');
+function isWide() { return WIDE_MQ.matches; }
+function panes(left, right, cls) {
+  return '<div class="panes ' + (cls || '') + '"><div class="pane pane-l">' + left + '</div><div class="pane pane-r">' + right + '</div></div>';
+}
+function redrawCharts() {
+  if (active) return;
+  if (view === 'body') { drawBodyCharts(); drawBodyPRChart(); }
+  if (view === 'progress') drawProgressChart();
+}
+var lastRenderKey = '';
 function render() {
+  var key = (active ? 'active' : view) + '|' + viewWorkout;
+  var oldPane = document.querySelector('#app .pane-scroll');
+  var keepTop = oldPane && key === lastRenderKey ? oldPane.scrollTop : 0;
+  lastRenderKey = key;
   document.documentElement.setAttribute('data-theme', cfg.theme === 'light' ? 'light' : 'dark');
   $('app').innerHTML = topBar() + viewHtml();
   renderTabs();
   renderStartBar();
   if (view === 'dash') renderSyncMini();
-  if (view === 'history') initHistorySwipe();
-  if (view === 'body') { drawBodyCharts(); drawBodyPRChart(); }
-  if (view === 'progress') drawProgressChart();
+  if (view === 'history' || view === 'workout') initHistorySwipe();
+  redrawCharts();
+  document.body.classList.toggle('logging', !!active);
+  document.body.classList.toggle('hasprog', hasProgram());
+  var newPane = document.querySelector('#app .pane-scroll');
+  if (newPane && keepTop) newPane.scrollTop = keepTop;
 }
 function renderStartBar() {
   var sb = $('startbar');
@@ -805,7 +826,9 @@ function dashHtml() {
     h += '</div>';
   }
   h += nextWorkoutCard();
-  h += '<div class="grid">' +
+  h += '<button class="btn ' + (hasProgram() ? 'ghost ' : '') + 'wide-only startalt" onclick="go(\'log\')">' + (hasProgram() ? 'Start a different workout' : 'Start a workout') + '</button>';
+  var left = h;
+  h = '<div class="grid">' +
     statCard(n, 'Workouts') +
     statCard(prCount, 'PRs tracked') +
     statCard(weekCount(), 'This week') +
@@ -819,8 +842,8 @@ function dashHtml() {
   } else {
     h += emptyState('No sessions yet', 'Tap Start a workout to log your first.');
   }
-  h += '<div style="height:84px"></div>';
-  return h;
+  h += '<div class="narrow-only" style="height:84px"></div>';
+  return panes(left, h);
 }
 function sessionCard(w, idx, from) {
   return '<button class="rcard scard" onclick="openWorkout(' + idx + ',\'' + from + '\')">' +
@@ -839,13 +862,27 @@ function weekCount() {
 }
 
 /* ---------- Workout detail (read-only view of a past session) ---------- */
-function openWorkout(idx, from) { viewWorkout = idx; workoutBackView = from || 'history'; view = 'workout'; render(); window.scrollTo(0, 0); }
+function openWorkout(idx, from) {
+  // open screen: the list stays put beside the detail, so keep its scroll position
+  var keep = isWide() && (view === 'history' || view === 'workout');
+  viewWorkout = idx; workoutBackView = from || 'history'; view = 'workout'; render();
+  if (!keep) window.scrollTo(0, 0);
+}
 function workoutHtml() {
-  var w = D.workouts[viewWorkout];
+  if (!D.workouts[viewWorkout]) return emptyState('Not found', 'That session is unavailable.');
+  return historyPanes(viewWorkout, true);
+}
+/* History list + session detail. Closed: one or the other. Open: both, side by side. */
+function historyPanes(idx, detailFirst) {
+  return '<div class="panes"><div class="pane pane-l' + (detailFirst ? ' wide-only' : '') + '">' + historyListHtml(idx) + '</div>' +
+    '<div class="pane pane-r pane-scroll' + (detailFirst ? '' : ' wide-only') + '">' + workoutDetailHtml(idx) + '</div></div>';
+}
+function workoutDetailHtml(idx) {
+  var w = D.workouts[idx];
   if (!w) return emptyState('Not found', 'That session is unavailable.');
   var h = '';
-  h += '<div class="card"><div class="row" style="margin-bottom:12px"><button class="btn ghost sm" onclick="go(\'' + workoutBackView + '\')">\u2190 Back</button>' +
-    '<button class="btn sm" onclick="startEdit(' + viewWorkout + ')">Edit</button></div>';
+  h += '<div class="card"><div class="row" style="margin-bottom:12px"><button class="btn ghost sm' + (view === 'workout' && workoutBackView === 'dash' ? '' : ' narrow-only') + '" onclick="go(\'' + workoutBackView + '\')">\u2190 Back</button>' +
+    '<button class="btn sm" style="margin-left:auto" onclick="startEdit(' + idx + ')">Edit</button></div>';
   h += '<div class="row"><div><div style="font-family:\'Archivo Expanded\',Archivo,sans-serif;font-weight:800;font-size:24px">' + esc(w.name) + '</div>' +
     '<div class="muted" style="font-size:13px;margin-top:2px">' + niceDate(w.date) + (w.block ? ' \u00b7 Block ' + w.block : '') + ' \u00b7 ' + totalVolume(w).toLocaleString() + ' lb vol</div></div>' +
     '<span class="pill accent">' + w.exercises.length + ' ex</span></div>';
@@ -916,7 +953,7 @@ function blockRoutines(b) { return D.routines.filter(function (r) { return r.blo
 function explorerProgram() {
   if (viewProgramId) { var p = (D.programs || []).filter(function (x) { return x.id === viewProgramId; })[0]; if (p) return p; }
   return { name: D.program.name, method: D.program.method, split: D.program.split, blocks: D.program.blocks,
-    mode: D.program.mode, blueprint: D.program.blueprint, routines: D.routines };
+    mode: D.program.mode, blueprint: D.program.blueprint, durationWeeks: D.program.durationWeeks, routines: D.routines };
 }
 function pIsPeriodized(prog) { return !!(prog.blocks && Object.keys(prog.blocks).length); }
 function pBlockMeta(prog, b) { var bl = prog.blocks || {}; return bl[b] || bl[String(b)] || {}; }
@@ -1015,6 +1052,8 @@ function programOverviewHtml() {
   }
   h += '</div>';
   if (prog.mode === 'adaptive' && prog.blueprint) h += adaptivePanelHtml(prog, isActive);
+  var left = h;
+  h = '';
   if (periodized) {
     var keys = Object.keys(prog.blocks).map(function (k) { return parseInt(k, 10); }).sort(function (a, b) { return a - b; });
     keys.forEach(function (b) {
@@ -1041,7 +1080,7 @@ function programOverviewHtml() {
     h += '</div>';
   }
   h += '<div style="height:16px"></div>';
-  return h;
+  return panes(left, h);
 }
 function programBlockHtml() {
   var prog = explorerProgram();
@@ -1053,10 +1092,11 @@ function programBlockHtml() {
   if (g.goal) h += '<div style="font-size:13px;line-height:1.5;margin-top:10px">' + esc(g.goal) + '</div>';
   if (g.scheme) h += '<div style="margin-top:10px"><span class="pill">' + esc(g.scheme) + '</span></div>';
   h += '</div>';
-  h += '<div style="margin:14px 2px 10px"><h2 style="font-size:15px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:0">Training days</h2></div>';
+  var left = h;
+  h = '<div style="margin:14px 2px 10px"><h2 style="font-size:15px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:0">Training days</h2></div>';
   pBlockRoutines(prog, b).forEach(function (r) { h += progDayCard(r); });
   h += '<div style="height:16px"></div>';
-  return h;
+  return panes(left, h, 'stick');
 }
 function programDayHtml() {
   var prog = explorerProgram();
@@ -1071,13 +1111,15 @@ function programDayHtml() {
   if (isActive) h += '<button class="btn" style="margin-top:12px" onclick="startWorkout(\'' + r.id + '\')">Start this workout</button>';
   else h += '<div class="muted" style="font-size:12px;margin-top:12px">Set this program active (Log → Programs) to train its days.</div>';
   h += '</div>';
+  var left = h;
+  h = '';
   r.exercises.forEach(function (e, i) {
     h += '<div class="ex"><div class="row"><div><div class="name">' + (i + 1) + '. ' + esc(e.name) + '</div>' +
       '<div class="scheme">' + e.sets + ' × ' + esc(e.reps) + ' @ RPE ' + esc(e.rpe) + ' · rest ' + fmtRest(e.rest) + '</div></div>' +
       (e.superset ? '<div class="ss">SS</div>' : '') + '</div></div>';
   });
   h += '<div style="height:16px"></div>';
-  return h;
+  return panes(left, h, 'stick');
 }
 
 /* ---------- Programs library (list / set active / delete / import) ---------- */
@@ -1152,7 +1194,9 @@ function newBasicHtml() {
       '<div style="font-weight:800;font-size:15px">' + o.t + '</div>' +
       '<div style="font-size:11.5px;font-weight:500;opacity:.8;margin-top:3px">' + o.sub + '</div></button>';
   });
-  h += '<label style="' + lbl + '">Length</label>';
+  h += '</div>';
+  var left = h;
+  h = '<div class="card"><label style="' + lbl.replace('margin:16px', 'margin:0') + '">Length</label>';
   h += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
   [{ w: 0, t: 'Ongoing' }, { w: 4, t: '4 wks' }, { w: 6, t: '6 wks' }, { w: 8, t: '8 wks' }, { w: 10, t: '10 wks' }, { w: 12, t: '12 wks' }].forEach(function (o) {
     h += '<button class="btn ' + (nb.weeks === o.w ? '' : 'ghost') + ' sm" style="flex:1;min-width:62px" onclick="nbSetWeeks(' + o.w + ')">' + o.t + '</button>';
@@ -1160,7 +1204,7 @@ function newBasicHtml() {
   h += '</div>';
   h += '<button class="btn" style="margin-top:18px" onclick="startBasicBuild()">Build days →</button>';
   h += '</div>';
-  return h;
+  return panes(left, h);
 }
 /* Scaffold the chosen structure (empty days) and open the editor to fill exercises. */
 function startBasicBuild() {
@@ -1328,7 +1372,8 @@ function progEditHtml() {
     h += '</div>';
   });
   h += '</div>';
-  h += '<div style="margin:14px 2px 10px"><h2 style="font-size:15px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:0">Days</h2></div>';
+  var left = h;
+  h = '<div style="margin:14px 2px 10px"><h2 style="font-size:15px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:0">Days</h2></div>';
   editProg.routines.forEach(function (r, di) {
     h += '<div class="ex">';
     h += '<div class="row" style="gap:8px;align-items:center">';
@@ -1369,7 +1414,7 @@ function progEditHtml() {
   });
   h += '<button class="btn ghost" onclick="epAddDay()" style="margin-bottom:12px">+ Add day</button>';
   h += '<div style="height:20px"></div>';
-  return h;
+  return panes(left, h);
 }
 
 /* ---------- Log: chooser ---------- */
@@ -1388,6 +1433,8 @@ function logMenuHtml() {
   h += '<button class="btn ghost" style="margin-top:8px" onclick="startBlank()">From scratch</button>';
   h += '<button class="btn ghost" style="margin-top:8px" onclick="setLogMode(\'template\')">From template' + (nT ? ' (' + nT + ')' : '') + '</button>';
   h += '</div>';
+  var left = h;
+  h = '';
   // Programs section: switch active / import / manage the library
   h += '<div class="card"><div class="row"><h2 style="margin:0">Programs</h2>' +
     '<button class="btn ghost sm" style="width:auto" onclick="toggleImport()">' + (importOpen ? 'Cancel' : 'Import') + '</button></div>';
@@ -1411,20 +1458,20 @@ function logMenuHtml() {
       '<button class="btn ghost sm" style="flex:1;color:var(--bad)" onclick="deleteProgram(\'' + p.id + '\')">Delete</button>' +
       '</div></div>';
   });
-  return h;
+  return panes(left, h);
 }
 function logTemplatesHtml() {
   var t = D.templates || [];
   var h = '<div class="card"><button class="btn ghost sm" onclick="setLogMode(\'menu\')" style="margin-bottom:10px">← Back</button><h2>Templates</h2>';
   if (!t.length) h += '<div class="muted" style="font-size:13px;line-height:1.5">No templates yet. Start any workout and tap “Save as template” to reuse it later.</div>';
-  h += '</div>';
+  h += '</div><div class="cols">';
   t.forEach(function (tpl) {
     h += '<div class="ex"><div class="row" style="align-items:flex-start"><div style="flex:1"><div class="name">' + esc(tpl.name) + '</div>' +
       '<div class="scheme">' + tpl.exercises.length + ' exercises</div></div>' +
       '<button class="exbtn del" onclick="deleteTemplate(\'' + tpl.id + '\')">✕</button></div>' +
       '<button class="btn sm" style="margin-top:10px;width:100%" onclick="startTemplate(\'' + tpl.id + '\')">Start this</button></div>';
   });
-  return h;
+  return h + '</div>';
 }
 
 /* ---------- Log: routine picker ---------- */
@@ -1568,8 +1615,11 @@ function logActiveHtml() {
     miniField('Sleep', 'sleep', active.sleep, 'hr') +
     miniField('Energy', 'energy', active.energy, '/10') +
     '</div></div>';
+  h += workoutOutlineHtml();
+  var left = h;
+  h = '';
   active.exercises.forEach(function (ex, ei) {
-    h += '<div class="ex">';
+    h += '<div class="ex" id="ex' + ei + '">';
     h += '<div class="row" style="align-items:flex-start"><div style="flex:1"><div class="name">' + esc(ex.name) + '</div>' +
       (ex.scheme ? '<div class="scheme">' + esc(ex.scheme) + '</div>' : '') + '</div>' +
       '<div style="display:flex;gap:6px;align-items:center">' +
@@ -1603,13 +1653,26 @@ function logActiveHtml() {
   h += '<div class="card"><div class="field" style="margin:0"><label>Post-session notes</label>' +
     '<input value="' + esc(active.notes) + '" oninput="active.notes=this.value" placeholder="Top set, issues, next time\u2026"></div></div>';
   if (!isEdit) h += '<button class="btn ghost" onclick="saveAsTemplate()" style="margin-bottom:12px">Save as template</button>';
-  h += '<div style="height:80px"></div>';
+  h += '<div class="narrow-only" style="height:80px"></div>';
+  h = '<div class="panes logpanes"><div class="pane pane-l pane-scroll">' + left + '</div><div class="pane pane-r">' + h + '</div></div>';
   h += '<div class="finishbar"><div class="inner"><div class="row" style="gap:10px">' +
     '<button class="btn ghost" style="flex:1" onclick="cancelWorkout()">' + (isEdit ? 'Cancel' : 'Discard') + '</button>' +
     '<button class="btn" style="flex:2" onclick="finishWorkout()">' + (isEdit ? 'Save changes' : 'Finish &amp; sync') + '</button>' +
     '</div></div></div>';
   return h;
 }
+/* Open screen only: every exercise at a glance with sets done; tap to jump to it. */
+function workoutOutlineHtml() {
+  if (!active.exercises.length) return '';
+  var h = '<div class="card outline wide-only"><h2>Exercises</h2>';
+  active.exercises.forEach(function (ex, ei) {
+    var n = ex.sets.filter(function (s) { return s.done; }).length, all = !ex.skipped && n === ex.sets.length;
+    h += '<button onclick="jumpToExercise(' + ei + ')"><span>' + esc(ex.name) + '</span>' +
+      '<span class="mono ' + (all ? 'setok' : 'muted') + '">' + (ex.skipped ? 'skip' : n + '/' + ex.sets.length) + '</span></button>';
+  });
+  return h + '</div>';
+}
+function jumpToExercise(ei) { var el = $('ex' + ei); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 function miniField(label, key, val, suffix) {
   return '<div style="flex:1"><label class="muted" style="font-size:10px;text-transform:uppercase;letter-spacing:.06em;display:block;margin-bottom:4px">' + esc(label) + '</label>' +
     '<input class="mono" style="width:100%;background:var(--bg3);border:1px solid var(--line);color:var(--txt);border-radius:9px;padding:9px 6px;text-align:center" ' +
@@ -1672,10 +1735,13 @@ function finishWorkout() {
 /* ---------- History ---------- */
 function historyHtml() {
   if (!D.workouts.length) return emptyState('No workouts yet', 'Start your first session from the Log tab.');
+  return historyPanes(D.workouts[viewWorkout] ? viewWorkout : D.workouts.length - 1, false);
+}
+function historyListHtml(sel) {
   var h = '<div style="margin:2px 2px 10px"><h2 style="font-size:15px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:0">History</h2></div>';
   h += '<div class="muted" style="font-size:11px;margin:0 2px 10px">Swipe a workout left to delete</div>';
   var sorted = D.workouts.map(function (w, i) { return { w: w, i: i }; }).reverse();
-  sorted.forEach(function (o) { h += historySessionCard(o.w, o.i); });
+  sorted.forEach(function (o) { h += historySessionCard(o.w, o.i, o.i === sel); });
   h += '<div style="height:12px"></div>';
   return h;
 }
@@ -1688,11 +1754,11 @@ function totalVolume(w) {
   });
   return Math.round(v);
 }
-function historySessionCard(w, idx) {
+function historySessionCard(w, idx, on) {
   return '<div class="swipe-wrap">' +
     '<button class="swipe-act swipe-tpl" onclick="saveWorkoutAsTemplate(' + idx + ')" aria-label="Save as template">Save<br>Template</button>' +
     '<button class="swipe-act swipe-del" onclick="deleteWorkout(' + idx + ')" aria-label="Delete">✕</button>' +
-    '<div class="swipe-card rcard" data-idx="' + idx + '">' +
+    '<div class="swipe-card rcard' + (on ? ' sel' : '') + '" data-idx="' + idx + '">' +
     '<div class="row"><div><div style="font-weight:700;font-size:16px">' + esc(w.name) + '</div>' +
     '<div class="muted" style="font-size:12.5px;margin-top:2px">' + niceDate(w.date) + ' · ' + w.exercises.length + ' exercises · ' + totalVolume(w).toLocaleString() + ' lb</div></div>' +
     (w.block ? '<span class="pill accent">Block ' + w.block + '</span>' : '') +
@@ -1720,6 +1786,9 @@ function deleteWorkout(idx) {
   if (!w) return;
   if (!confirm('Delete this ' + w.name + ' session (' + niceDate(w.date) + ')? This can’t be undone.')) return;
   D.workouts.splice(idx, 1);
+  // keep the open-screen detail pane on the same session
+  if (idx === viewWorkout) { viewWorkout = null; if (view === 'workout') view = 'history'; }
+  else if (viewWorkout != null && idx < viewWorkout) viewWorkout--;
   recomputePRs(); cacheData(); render();
   toast('Workout deleted');
   syncDataJson('delete workout: ' + w.name + ' ' + dayStr(w.date)).then(function () { return deleteLogFile(w); });
@@ -1779,10 +1848,12 @@ function bodyHtml() {
     '<input id="bwInput" class="mono" inputmode="decimal" placeholder="lb" style="flex:1;background:var(--bg3);border:1px solid var(--line);color:var(--txt);border-radius:11px;padding:12px;text-align:center">' +
     '<button class="btn sm" onclick="logBW()">Add</button></div></div>';
   h += '<div class="card"><h2>Bodyweight</h2><canvas id="bwChart" height="160"></canvas></div>';
+  var left = h;
+  h = '';
   // PR explorer: dropdown selector + inline est-1RM chart
   var names = prNamesSorted();
   h += '<div class="card"><h2>Personal records</h2>';
-  if (!names.length) { h += '<div class="muted">Log some sets and your PRs show up here.</div></div>'; return h; }
+  if (!names.length) { h += '<div class="muted">Log some sets and your PRs show up here.</div></div>'; return panes(left, h); }
   if (!bodyPR || names.indexOf(bodyPR) < 0) bodyPR = defaultPR(names);
   var coreNames = names.filter(isCore), restNames = names.filter(function (n) { return !isCore(n); });
   function opt(n) { return '<option' + (n === bodyPR ? ' selected' : '') + '>' + esc(n) + '</option>'; }
@@ -1810,7 +1881,7 @@ function bodyHtml() {
   }
   h += '<canvas id="prChart" height="160" style="margin-top:8px"></canvas>';
   h += '</div>';
-  return h;
+  return panes(left, h);
 }
 /* core-lift grouping for the PR selector (Big 3 + OHP + Row + Pull-ups) */
 var bodyPR = null;
@@ -1897,12 +1968,13 @@ function settingsHtml() {
     '<button class="btn ghost" style="margin-top:8px" onclick="testSync()">Test connection (pull)</button>' +
     '<button class="btn ghost" style="margin-top:8px" onclick="pushNow()">Force push current data</button>' +
     '</div>';
-  h += '<div class="card"><h2>Data</h2>' +
+  var left = h;
+  h = '<div class="card"><h2>Data</h2>' +
     '<div class="muted" style="font-size:12.5px;line-height:1.5;margin-bottom:10px">Source of truth is your Git repo. Local storage is a cache and may be cleared by iOS after long inactivity, so keep sync on.</div>' +
     '<button class="btn ghost" onclick="exportData()">Export workouts.json</button>' +
     '<button class="btn ghost" style="margin-top:8px" onclick="resetData()">Reset to program seed</button>' +
     '</div>';
-  return h;
+  return panes(left, h);
 }
 function settingField(label, key, val, type) {
   return '<div class="field"><label>' + esc(label) + '</label>' +
@@ -1940,7 +2012,7 @@ function renderTabs() {
   ];
   var h = '';
   tabs.forEach(function (t) {
-    var on = (view === t[0] || (view === 'progress' && t[0] === 'body')) ? 'on' : '';
+    var on = (view === t[0] || (view === 'progress' && t[0] === 'body') || (view === 'workout' && t[0] === 'history')) ? 'on' : '';
     h += '<button class="' + on + '" onclick="go(\'' + t[0] + '\')"><span class="ic">' + t[1] + '</span>' + t[2] + '</button>';
   });
   $('tabs').innerHTML = h;
@@ -1972,6 +2044,7 @@ function initPullToRefresh() {
   var startY = 0, dist = 0, pulling = false, ready = false, refreshing = false;
 
   function atTop() { return (window.scrollY || document.documentElement.scrollTop || 0) <= 0; }
+  function paneScrolled(t) { var p = t && t.closest ? t.closest('.pane-scroll') : null; return !!(p && p.scrollTop > 0); }
   function clearTransition() { appEl.style.transition = ''; ind.style.transition = ''; }
   function animateBack() {
     appEl.style.transition = 'transform .25s ease';
@@ -1984,7 +2057,7 @@ function initPullToRefresh() {
   function reset() { if (dist !== 0) { appEl.style.transform = ''; ind.style.opacity = '0'; dist = 0; ready = false; ind.classList.remove('ready'); } }
 
   document.addEventListener('touchstart', function (e) {
-    if (refreshing || active || e.touches.length !== 1 || !atTop()) { pulling = false; return; }
+    if (refreshing || active || e.touches.length !== 1 || !atTop() || paneScrolled(e.target)) { pulling = false; return; }
     startY = e.touches[0].clientY; pulling = true; dist = 0; ready = false;
   }, { passive: true });
 
@@ -2042,6 +2115,12 @@ function initActivePersist() {
   document.addEventListener('input', function () { if (!active) return; clearTimeout(t); t = setTimeout(save, 400); }, { passive: true });
 }
 
+/* fold / unfold / rotate: layout is CSS, only the canvases need repainting */
+function initFold() {
+  var t = null;
+  window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(redrawCharts, 80); });
+}
+
 /* ---------- boot ---------- */
 function boot() {
   loadCfg();
@@ -2054,6 +2133,7 @@ function boot() {
   });
   initActivePersist();
   initPullToRefresh();
+  initFold();
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then(function (reg) { try { reg.update(); } catch (e) {} }).catch(function () {});
     var refreshing = false;
