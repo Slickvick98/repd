@@ -2123,17 +2123,20 @@ function initActivePersist() {
 /* fold / unfold / rotate: layout is CSS, only the canvases need repainting */
 /* The Duo's closed screen keeps its status icons in a strip down the right edge
    (a large right inset with none on the left). When present, the tabs move into it. */
+var stripProbe = null;
 function detectStrip() {
-  var p = document.createElement('div');
-  p.style.cssText = 'position:fixed;visibility:hidden;padding-left:var(--safe-l);padding-right:var(--safe-r)';
-  document.body.appendChild(p);
-  var c = getComputedStyle(p), l = parseFloat(c.paddingLeft) || 0, r = parseFloat(c.paddingRight) || 0;
-  document.body.removeChild(p);
+  var c = getComputedStyle(stripProbe), l = parseFloat(c.paddingLeft) || 0, r = parseFloat(c.paddingRight) || 0;
   document.documentElement.classList.toggle('strip-r', r >= 60 && l < 20 && window.innerHeight > 500);
 }
 function initFold() {
   var t = null;
+  stripProbe = document.createElement('div');
+  stripProbe.style.cssText = 'position:fixed;top:0;left:0;height:1px;visibility:hidden;pointer-events:none;' +
+    'box-sizing:content-box;width:1px;padding-left:var(--safe-l);padding-right:var(--safe-r)';
+  document.body.appendChild(stripProbe);
   detectStrip();
+  // iOS can report the insets after launch or after a fold, with no resize event
+  if (window.ResizeObserver) new ResizeObserver(detectStrip).observe(stripProbe, { box: 'border-box' });
   window.addEventListener('resize', function () {
     detectStrip(); clearTimeout(t); t = setTimeout(redrawCharts, 80); });
 }
